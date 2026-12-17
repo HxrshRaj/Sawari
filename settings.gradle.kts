@@ -23,3 +23,5 @@ dependencyResolutionManagement {
 rootProject.name = "Sawari"
 include(":app")
 include(":benchmark")
+include(":imgproc")
+include(":imgproc-benchmark")
