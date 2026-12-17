@@ -54,3 +54,13 @@ class BookingOut(BaseModel):
     status: str
     created_at: datetime
     car: CarOut
+
+
+class PhotoOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    booking_id: int
+    content_type: str
+    size_bytes: int
+    sharpness: float | None
+    created_at: datetime

@@ -2,16 +2,16 @@ import math
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 
-from fastapi import Depends, FastAPI, HTTPException, Query
-from sqlalchemy import select
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Response, UploadFile
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from .config import settings
 from .db import SessionLocal, get_db
-from .models import Booking, Car, User
+from .models import Booking, BookingPhoto, Car, User
 from .schema import init_schema
-from .schemas import BookingIn, BookingOut, CarOut, LoginIn, RegisterIn, TokenOut, UserOut
+from .schemas import BookingIn, BookingOut, CarOut, LoginIn, PhotoOut, RegisterIn, TokenOut, UserOut
 from .security import create_token, current_user, hash_password, verify_password
 from .seed import seed_cars
 
@@ -153,3 +153,60 @@ def cancel_booking(booking_id: int, user: User = Depends(current_user), db: Sess
     db.commit()
     db.refresh(booking)
     return booking
+
+
+# ---------- pickup photos ----------
+# The app checks each photo for blur on the device (native C++ variance-of-Laplacian) before it uploads, and sends
+# the score along. The server only validates and stores; it trusts nothing about the image except its magic bytes.
+_MAGIC = {b"\xff\xd8\xff": "image/jpeg", b"\x89PNG\r\n\x1a\n": "image/png"}
+
+
+def _own_booking(booking_id: int, user: User, db: Session) -> Booking:
+    booking = db.get(Booking, booking_id)
+    if booking is None or booking.user_id != user.id:
+        raise HTTPException(404, "Booking not found")
+    return booking
+
+
+@app.post("/bookings/{booking_id}/photos", response_model=PhotoOut, status_code=201, tags=["photos"])
+def upload_photo(  # sync: runs in FastAPI's threadpool, so the blocking DB calls do not stall the event loop
+    booking_id: int,
+    file: UploadFile = File(...),
+    sharpness: float | None = Form(None),
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    booking = _own_booking(booking_id, user, db)
+    if booking.status != "confirmed":
+        raise HTTPException(409, "Photos can only be added to confirmed bookings")
+    data = file.file.read(settings.max_photo_bytes + 1)
+    if len(data) > settings.max_photo_bytes:
+        raise HTTPException(413, f"Photo is larger than {settings.max_photo_bytes // (1024 * 1024)} MB")
+    content_type = next((ct for magic, ct in _MAGIC.items() if data.startswith(magic)), None)
+    if content_type is None:
+        raise HTTPException(415, "Only JPEG or PNG photos are accepted")
+    if sharpness is not None and not (0.0 <= sharpness < 1e9):
+        raise HTTPException(422, "sharpness must be a non-negative number")
+    count = db.scalar(select(func.count()).select_from(BookingPhoto).where(BookingPhoto.booking_id == booking.id))
+    if count >= settings.max_photos_per_booking:
+        raise HTTPException(409, f"A booking can have at most {settings.max_photos_per_booking} photos")
+    photo = BookingPhoto(booking_id=booking.id, content_type=content_type, size_bytes=len(data), sharpness=sharpness, data=data)
+    db.add(photo)
+    db.commit()
+    db.refresh(photo)
+    return photo
+
+
+@app.get("/bookings/{booking_id}/photos", response_model=list[PhotoOut], tags=["photos"])
+def list_photos(booking_id: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    booking = _own_booking(booking_id, user, db)
+    return list(db.scalars(select(BookingPhoto).where(BookingPhoto.booking_id == booking.id).order_by(BookingPhoto.id)))
+
+
+@app.get("/bookings/{booking_id}/photos/{photo_id}", tags=["photos"], response_class=Response)
+def get_photo(booking_id: int, photo_id: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    booking = _own_booking(booking_id, user, db)
+    photo = db.get(BookingPhoto, photo_id)
+    if photo is None or photo.booking_id != booking.id:
+        raise HTTPException(404, "Photo not found")
+    return Response(content=photo.data, media_type=photo.content_type)
