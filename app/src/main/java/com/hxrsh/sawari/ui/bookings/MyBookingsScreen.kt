@@ -7,7 +7,14 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.width
+import androidx.compose.material.icons.filled.PhotoCamera
+import androidx.compose.runtime.saveable.rememberSaveable
+import java.util.Locale
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -66,10 +73,27 @@ import com.hxrsh.sawari.ui.common.formatDateTime
 import com.hxrsh.sawari.ui.common.formatPrice
 
 @Composable
-fun MyBookingsScreen(viewModel: MyBookingsViewModel = hiltViewModel()) {
+fun MyBookingsScreen(
+    viewModel: MyBookingsViewModel = hiltViewModel(),
+    photoViewModel: PickupPhotoViewModel = hiltViewModel(),
+) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val photoState by photoViewModel.state.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
     LaunchedEffect(viewModel) { viewModel.messages.collect { snackbar.showSnackbar(it) } }
+    LaunchedEffect(photoViewModel) { photoViewModel.messages.collect { snackbar.showSnackbar(it) } }
+
+    // System photo picker: no storage permission needed (backported to API 26 by androidx.activity).
+    var photoFor by rememberSaveable { mutableStateOf<Int?>(null) }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        val bookingId = photoFor
+        photoFor = null
+        if (bookingId != null) photoViewModel.onPhotoPicked(bookingId, uri?.toString())
+    }
+    val pickPhoto: (Int) -> Unit = { bookingId ->
+        photoFor = bookingId
+        picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+    }
     MyBookingsContent(
         state = state,
         snackbar = snackbar,
@@ -78,6 +102,15 @@ fun MyBookingsScreen(viewModel: MyBookingsViewModel = hiltViewModel()) {
         onLogout = viewModel::logout,
         onDebugNonFatal = viewModel::debugNonFatal,
         onDebugCrash = viewModel::debugCrash,
+        photoState = photoState,
+        onAddPhoto = pickPhoto,
+        onUploadAnyway = photoViewModel::uploadAnyway,
+        onChooseAnother = {
+            val bookingId = photoState.bookingId
+            photoViewModel.discard()
+            if (bookingId != null) pickPhoto(bookingId)
+        },
+        onDiscardPhoto = photoViewModel::discard,
     )
 }
 
@@ -92,6 +125,11 @@ fun MyBookingsContent(
     onDebugNonFatal: () -> Unit = {},
     onDebugCrash: () -> Unit = {},
     showDebugMenu: Boolean = BuildConfig.DEBUG,
+    photoState: PhotoUiState = PhotoUiState.Idle,
+    onAddPhoto: ((Int) -> Unit)? = null,
+    onUploadAnyway: () -> Unit = {},
+    onChooseAnother: () -> Unit = {},
+    onDiscardPhoto: () -> Unit = {},
 ) {
     var pendingCancel by remember { mutableStateOf<Booking?>(null) }
 
@@ -124,6 +162,11 @@ fun MyBookingsContent(
                                 cancellable = booking.isCancellable(state.now),
                                 cancelling = state.cancellingId == booking.id,
                                 onCancel = { pendingCancel = booking },
+                                // pickup photos only for bookings that are still running or upcoming
+                                onAddPhoto = if (onAddPhoto != null && booking.isCancellable(state.now)) {
+                                    { onAddPhoto(booking.id) }
+                                } else null,
+                                photoBusy = photoState.bookingId == booking.id && photoState !is PhotoUiState.BlurryWarning,
                             )
                         }
                     }
@@ -144,6 +187,28 @@ fun MyBookingsContent(
                 ) { Text("Cancel booking") }
             },
             dismissButton = { TextButton(onClick = { pendingCancel = null }) { Text("Keep it") } },
+        )
+    }
+
+    (photoState as? PhotoUiState.BlurryWarning)?.let { warning ->
+        val check = warning.photo.check
+        AlertDialog(
+            onDismissRequest = onDiscardPhoto,
+            modifier = Modifier.testTag("blurry_photo_dialog"),
+            title = { Text("This photo looks blurry") },
+            text = {
+                Text(
+                    "Sharpness ${String.format(Locale.US, "%.0f", check.score)}; photos under " +
+                        "${String.format(Locale.US, "%.0f", check.threshold)} are usually out of focus or shaken. " +
+                        "A blurry pickup photo may not show existing damage clearly.",
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = onChooseAnother, modifier = Modifier.testTag("photo_choose_another")) { Text("Choose another") }
+            },
+            dismissButton = {
+                TextButton(onClick = onUploadAnyway, modifier = Modifier.testTag("photo_upload_anyway")) { Text("Upload anyway") }
+            },
         )
     }
 }
@@ -181,7 +246,15 @@ private fun AccountMenu(onLogout: () -> Unit, showDebug: Boolean, onNonFatal: ()
 }
 
 @Composable
-fun BookingCard(booking: Booking, cancellable: Boolean, cancelling: Boolean, onCancel: () -> Unit, modifier: Modifier = Modifier) {
+fun BookingCard(
+    booking: Booking,
+    cancellable: Boolean,
+    cancelling: Boolean,
+    onCancel: () -> Unit,
+    modifier: Modifier = Modifier,
+    onAddPhoto: (() -> Unit)? = null,
+    photoBusy: Boolean = false,
+) {
     val cancelled = booking.status == BookingStatus.CANCELLED
     val statusLabel = if (cancelled) "Cancelled" else "Confirmed"
     val summary = "${booking.car.name}, ${booking.car.city}, ${booking.start.formatDateTime()} to ${booking.end.formatDateTime()}, " +
@@ -213,6 +286,22 @@ fun BookingCard(booking: Booking, cancellable: Boolean, cancelling: Boolean, onC
                         if (cancelling) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp) else Text("Cancel")
                     }
                 } else Spacer(Modifier.size(0.dp))
+            }
+            if (onAddPhoto != null) {
+                OutlinedButton(
+                    onClick = onAddPhoto,
+                    enabled = !photoBusy,
+                    modifier = Modifier.heightIn(min = 48.dp).testTag("add_photo_${booking.id}")
+                        .semantics { contentDescription = "Add pickup photo for ${booking.car.name}" },
+                ) {
+                    if (photoBusy) {
+                        CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                    } else {
+                        Icon(Icons.Default.PhotoCamera, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Add pickup photo")
+                    }
+                }
             }
         }
     }
