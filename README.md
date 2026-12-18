@@ -199,6 +199,8 @@ Jetpack Microbenchmark (`:imgproc-benchmark`, release build, 50 measured runs ea
 | Laplacian variance | 2.59 ms | 4.16 ms | 1.6x |
 | **Blur check, end to end from a Bitmap** | **13.85 ms** | **46.15 ms** | **3.3x** |
 
+The same benchmark on CI (GitHub `ubuntu-latest`, API 34 x86_64 emulator with KVM, 2 vCPUs; run [50277159871](https://github.com/HxrshRaj/Sawari/actions/runs/50277159871), raw JSON in [`docs/bench/imgproc-ci-benchmarkData.json`](docs/bench/imgproc-ci-benchmarkData.json)) was about 3x faster in absolute terms, with similar ratios: resize 1.29 vs 2.54 ms (2.0x), grayscale 0.17 vs 1.33 ms (7.8x), Gaussian 3.54 vs 15.51 ms (4.4x), Sobel 2.03 vs 4.07 ms (2.0x), Laplacian variance 0.80 vs 1.27 ms (1.6x), **blur check 4.70 vs 12.29 ms (2.6x)**. Each CI run gets a different shared machine, so these will move between runs.
+
 Allocations per run (median): native 0-1, Kotlin 0-11.5 (the Kotlin blur check copies pixels out of the bitmap and allocates intermediate arrays).
 
 **APK size:** the universal release APK grew from 2,067,783 to 3,024,518 bytes (+0.91 MiB). Almost all of that is `libsawari_imgproc.so` for three ABIs, stored uncompressed: 353 KB (arm64-v8a), 214 KB (armeabi-v7a), 340 KB (x86_64). A per-ABI download (App Bundle) would add about one of those. While measuring this I found AGP had been packaging the library **unstripped** (855 KB on arm64) because the app module did not name an NDK version; pinning it fixed that.
@@ -228,7 +230,7 @@ CI runs all of it: the C++ tests (plain and ASan/UBSan) on Ubuntu, the JVM tests
 - No 32-bit x86 library: on such a device `BlurDetector` falls back to the Kotlin version (`Engine.KOTLIN`).
 - The Kotlin fallback reads the whole bitmap with `getPixels` before scaling, which costs more memory than the native path on large images (the app keeps photos at 1600 px or less, which bounds this).
 - On API 26-27 photos are decoded with `BitmapFactory`, which **does not apply EXIF rotation**, so a portrait photo can upload sideways on those versions. API 28+ uses `ImageDecoder`, which does.
-- Photos are stored in Postgres (`bytea`). That works for a demo; a real service would use object storage. The live Render API has the new endpoints only after a redeploy, and **I did not test photo upload against the Render deployment**, only against a local backend and `MockWebServer`.
+- Photos are stored in Postgres (`bytea`). That works for a demo; a real service would use object storage. **Photo upload is not tested against the live Render deployment**, only against a local backend (pytest) and `MockWebServer`. When I pushed this (2026-12-18), `https://sawari-api-1krd.onrender.com/health` did not answer within 100 s, probably because the free service or its time-limited free Postgres has lapsed, so I could not check whether it redeployed.
 
 ## Release build and Play Store (not published)
 Signing config comes from `keystore.properties` (git-ignored), e.g.:
