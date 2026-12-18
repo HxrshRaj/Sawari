@@ -34,6 +34,8 @@ internal fun HttpException.toAppError(): AppError {
         404 -> AppError.NotFound(detail ?: "Not found")
         409 -> AppError.Conflict(detail ?: "That conflicts with an existing booking")
         400, 422 -> AppError.Validation(detail ?: "Invalid request")
+        413 -> AppError.Validation(detail ?: "That file is too large")
+        415 -> AppError.Validation(detail ?: "That file type is not supported")
         in 500..599 -> AppError.Server(code(), detail)
         else -> AppError.Unknown(this)
     }

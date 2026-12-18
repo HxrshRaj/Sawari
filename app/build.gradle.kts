@@ -29,6 +29,7 @@ fun prop(name: String, default: String): String =
 android {
     namespace = "com.hxrsh.sawari"
     compileSdk = 35
+    ndkVersion = "27.2.12479018" // same NDK as :imgproc, so AGP can strip the packaged .so files
 
     defaultConfig {
         applicationId = "com.hxrsh.sawari"
@@ -113,6 +114,7 @@ ksp {
 }
 
 dependencies {
+    implementation(project(":imgproc")) // native (C++/JNI) blur check for pickup photos
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.splash)
     implementation(libs.androidx.activity.compose)

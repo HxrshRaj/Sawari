@@ -1,8 +1,12 @@
 package com.hxrsh.sawari.data.remote
 
+import okhttp3.MultipartBody
+import okhttp3.RequestBody
 import retrofit2.http.Body
 import retrofit2.http.GET
+import retrofit2.http.Multipart
 import retrofit2.http.POST
+import retrofit2.http.Part
 import retrofit2.http.Path
 
 interface SawariApi {
@@ -26,4 +30,13 @@ interface SawariApi {
 
     @POST("bookings/{id}/cancel")
     suspend fun cancelBooking(@Path("id") id: Int): BookingDto
+
+    /** Pickup photo (multipart): the JPEG plus the sharpness score measured on the device. */
+    @Multipart
+    @POST("bookings/{id}/photos")
+    suspend fun uploadPhoto(
+        @Path("id") bookingId: Int,
+        @Part file: MultipartBody.Part,
+        @Part("sharpness") sharpness: RequestBody?,
+    ): PhotoDto
 }
