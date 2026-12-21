@@ -8,19 +8,16 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from .config import settings
-from .db import SessionLocal, get_db
+from .db import get_db
 from .models import Booking, BookingPhoto, Car, User
-from .schema import init_schema
+from .schema import bootstrap
 from .schemas import BookingIn, BookingOut, CarOut, LoginIn, PhotoOut, RegisterIn, TokenOut, UserOut
 from .security import create_token, current_user, hash_password, verify_password
-from .seed import seed_cars
 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
-    init_schema()
-    with SessionLocal() as db:
-        seed_cars(db)
+    bootstrap()
     yield
 
 

@@ -6,7 +6,7 @@ Browse cars in a city, pick a time slot, book, and see/cancel your bookings. A n
 |---|---|
 | Live API docs | https://sawari-api-1krd.onrender.com/docs (Render free tier: the first request after idle can take ~30 s) |
 | Debug APK | built by CI on every push, attached to the GitHub release on `v*` tags |
-| Tests | 54 app JVM tests + 25 app emulator tests + 14 backend tests + image module: 24 C++ GoogleTest, 12 JVM, 16 emulator JNI tests (145) |
+| Tests | 54 app JVM tests + 25 app emulator tests + 15 backend tests + image module: 24 C++ GoogleTest, 12 JVM, 16 emulator JNI tests (146) |
 
 <p>
 <img src="docs/screenshots/01_login.png" width="150"> <img src="docs/screenshots/03_car_list.png" width="150"> <img src="docs/screenshots/05_booking.png" width="150"> <img src="docs/screenshots/07_conflict.png" width="150"> <img src="docs/screenshots/06_my_bookings.png" width="150"> <img src="docs/screenshots/10_offline_cars.png" width="150">
@@ -111,11 +111,12 @@ Events sent: `search`, `booking_created`, `booking_conflict`, `booking_cancelled
 | Pickup photo (JVM) | 10 | 8 ViewModel (checking, blurry warning, upload anyway, discard, errors) + 2 repository (multipart body, 401/413/415) |
 | Pickup photo (emulator) | 4 | real JPEG decode + native blur check, button visibility, blurry dialog actions with accessibility checks |
 | Backend pickup photos | 4 | upload/list/download, owner-only, size/type/limit checks |
+| Backend start-up | 1 | 4 workers bootstrap an empty database at the same moment: no errors, schema and constraint created once, 24 cars |
 | `:imgproc` C++ (GoogleTest) | 24 | golden values for every kernel; also run under ASan + UBSan |
 | `:imgproc` Kotlin (JVM) | 12 | the same golden values against the Kotlin implementation |
 | `:imgproc` JNI (emulator) | 16 | native and Kotlin bit-exact; bad-input rejection; no native-heap growth |
 
-(The original JVM rows add up to 44: 22 ViewModel + 17 network/repository + 5 DAO; with pickup photo, 54. Backend: 10 + 4 = 14. Emulator: 21 + 4 for the app, 16 for imgproc.)
+(The original JVM rows add up to 44: 22 ViewModel + 17 network/repository + 5 DAO; with pickup photo, 54. Backend: 10 + 4 + 1 = 15. Emulator: 21 + 4 for the app, 16 for imgproc.)
 
 ### Mutation checks (done once each, both caught)
 - **Overlap check:** removed the exclusion-constraint DDL: `test_overlap_rejected_but_adjacent_and_other_car_allowed` and `test_concurrent_double_booking_only_one_wins` failed (2 failed, 8 passed). Restored.
@@ -230,7 +231,7 @@ CI runs all of it: the C++ tests (plain and ASan/UBSan) on Ubuntu, the JVM tests
 - No 32-bit x86 library: on such a device `BlurDetector` falls back to the Kotlin version (`Engine.KOTLIN`).
 - The Kotlin fallback reads the whole bitmap with `getPixels` before scaling, which costs more memory than the native path on large images (the app keeps photos at 1600 px or less, which bounds this).
 - On API 26-27 photos are decoded with `BitmapFactory`, which **does not apply EXIF rotation**, so a portrait photo can upload sideways on those versions. API 28+ uses `ImageDecoder`, which does.
-- Photos are stored in Postgres (`bytea`). That works for a demo; a real service would use object storage. **Photo upload is not tested against the live Render deployment**, only against a local backend (pytest) and `MockWebServer`. When I pushed this (2026-12-18), `https://sawari-api-1krd.onrender.com/health` did not answer within 100 s, probably because the free service or its time-limited free Postgres has lapsed, so I could not check whether it redeployed.
+- Photos are stored in Postgres (`bytea`). That works for a demo; a real service would use object storage. **Photo upload is not tested against the live Render deployment**, only against a local backend (pytest) and `MockWebServer`. Render's auto-deploys of these commits failed its health check (about 15 minutes each), and from 2026-12-18 `https://sawari-api-1krd.onrender.com/health` stopped answering. I built the same Docker image locally and ran it against a fresh Postgres with a `postgres://` URL like Render's: both workers started, 24 cars were seeded, and register, book, photo upload, list and a byte-identical download all worked over HTTP. So the code runs; the hosted free Postgres (time-limited on Render's free plan) is the likely cause, and it needs recreating from the Render dashboard. That local run also exposed a start-up race on an *empty* database (two workers both running `CREATE EXTENSION`, one crashing), now fixed and covered by a test.
 
 ## Release build and Play Store (not published)
 Signing config comes from `keystore.properties` (git-ignored), e.g.:
