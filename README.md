@@ -231,7 +231,7 @@ CI runs all of it: the C++ tests (plain and ASan/UBSan) on Ubuntu, the JVM tests
 - No 32-bit x86 library: on such a device `BlurDetector` falls back to the Kotlin version (`Engine.KOTLIN`).
 - The Kotlin fallback reads the whole bitmap with `getPixels` before scaling, which costs more memory than the native path on large images (the app keeps photos at 1600 px or less, which bounds this).
 - On API 26-27 photos are decoded with `BitmapFactory`, which **does not apply EXIF rotation**, so a portrait photo can upload sideways on those versions. API 28+ uses `ImageDecoder`, which does.
-- Photos are stored in Postgres (`bytea`). That works for a demo; a real service would use object storage. **Photo upload is not tested against the live Render deployment**, only against a local backend (pytest) and `MockWebServer`. Render's auto-deploys of these commits failed its health check (about 15 minutes each), and from 2026-12-18 `https://sawari-api-1krd.onrender.com/health` stopped answering. I built the same Docker image locally and ran it against a fresh Postgres with a `postgres://` URL like Render's: both workers started, 24 cars were seeded, and register, book, photo upload, list and a byte-identical download all worked over HTTP. So the code runs; the hosted free Postgres (time-limited on Render's free plan) is the likely cause, and it needs recreating from the Render dashboard. That local run also exposed a start-up race on an *empty* database (two workers both running `CREATE EXTENSION`, one crashing), now fixed and covered by a test.
+- Photos are stored in Postgres (`bytea`). That works for a demo; a real service would use object storage. **Live deployment:** Render's free Postgres had expired (deploy logs: `Name or service not known` for the database host), so every deploy from 2026-12-18 failed its health check and the API stopped answering. On 2026-12-22 I created a new free database, pointed `DATABASE_URL` at it and redeployed. Against `https://sawari-api-1krd.onrender.com` I then checked: register, book (and `409` for the same slot again), photo upload, list, a byte-identical download, `415` for a non-image, `401` without a token, and cancel. **The new free database expires on 2027-01-21** and will need recreating after that. Building the same Docker image locally first also exposed a start-up race on an *empty* database (two workers both running `CREATE EXTENSION`, one crashing), now fixed and covered by a test.
 
 ## Release build and Play Store (not published)
 Signing config comes from `keystore.properties` (git-ignored), e.g.:
@@ -244,7 +244,7 @@ keyPassword=...
 Then `./gradlew :app:bundleFirebaseRelease -Psawari.releaseBaseUrl=https://YOUR-SERVICE.onrender.com/`. Without a keystore the release APK builds unsigned (`app-lite-release-unsigned.apk`, verified). Listing text, data-safety answers and the privacy policy are in [`store/`](store). **Publishing needs the owner's Google Play developer account (one-time fee), so I stopped before that step.**
 
 ## Deploying the backend (Render)
-`render.yaml` is a Blueprint: a Docker web service (`backend/Dockerfile`) plus a free Postgres, with `DATABASE_URL` wired in and a generated `JWT_SECRET`. In Render: *New → Blueprint → pick this repo*. The public docs URL will be `https://<service>.onrender.com/docs`. Deployed at https://sawari-api-1krd.onrender.com. I curl-tested the live service: `/health`, 24 cars in 3 cities, register, book, the same booking again (`409`), cancel.
+`render.yaml` is a Blueprint: a Docker web service (`backend/Dockerfile`) plus a free Postgres, with `DATABASE_URL` wired in and a generated `JWT_SECRET`. In Render: *New → Blueprint → pick this repo*. The public docs URL will be `https://<service>.onrender.com/docs`. Deployed at https://sawari-api-1krd.onrender.com. I curl-tested the live service: `/health`, 24 cars in 3 cities, register, book, the same booking again (`409`), cancel. On 2026-12-22, after recreating the expired free database, I repeated that and also uploaded, listed and downloaded a pickup photo.
 
 ## Quality
 | Area | Status | Where |
@@ -260,7 +260,7 @@ Then `./gradlew :app:bundleFirebaseRelease -Psawari.releaseBaseUrl=https://YOUR-
 - Encrypted token storage, pagination, and real payments.
 
 ## Honest limits
-- **Free-tier hosting:** the Render service sleeps when idle (slow first request) and the free Postgres is time-limited. The emulator walkthrough, offline test and benchmarks were run against a local backend, not the Render one.
+- **Free-tier hosting:** the Render service sleeps when idle (slow first request) and the free Postgres is time-limited (the current one expires on 2027-01-21; the first one already expired once). The emulator walkthrough, offline test and benchmarks were run against a local backend, not the Render one.
 - **No real payments**, no real fleet. Prices are illustrative INR; total = hours x hourly rate.
 - **Car photos are stock images reused across the catalogue** (9 photos, 24 cars) and do not match the car names.
 - **Firebase Crashlytics/Analytics are integrated and compile, but I never saw an event or crash in a Firebase console** (no Firebase project is available to me). The `firebase` flavour is therefore unverified end to end.
